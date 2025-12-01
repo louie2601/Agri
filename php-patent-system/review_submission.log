@@ -1,0 +1,34 @@
+Fix applied to profile.php to handle null created_at and updated_at dates.
+
+- **Date:** 2025-11-18
+- **File:** `php-patent-system/profile.php`
+- **Issue:** `Warning: Trying to access array offset on value of type null` on lines 449 and 453. The previous fix using a simple ternary operator `($user['created_at'] ? ... : 'N/A')` still caused the warning because `strtotime` was called on a null value before the ternary could evaluate.
+- **Fix:** Modified the code to explicitly check for `null` using `($user['created_at'] !== null) ? date('F d, Y', strtotime($user['created_at'])) : 'N/A';`. This ensures `strtotime` is only called if the value is not null.
+- **Lines Changed:** 449, 453
+- **Status:** Complete
+[2025-11-18 11:04:54] Review submission script started.
+[2025-11-18 11:04:54] User ID from session: 6
+[2025-11-18 11:04:54] POST request received.
+[2025-11-18 11:04:54] Patent ID: 1, User ID: 6, Rating: 0
+[2025-11-18 11:04:54] Invalid input. Redirecting back to patent view.
+[2025-11-18 11:05:06] Review submission script started.
+[2025-11-18 11:05:06] User ID from session: 6
+[2025-11-18 11:05:06] POST request received.
+[2025-11-18 11:05:06] Patent ID: 1, User ID: 6, Rating: 5
+[2025-11-18 11:05:06] Preparing to insert new review.
+[2025-11-18 11:05:06] Review inserted successfully.
+[2025-11-18 11:05:06] Redirecting back to patent view.
+[2025-11-23 02:37:49] Review submission script started.
+[2025-11-23 02:37:49] User ID from session: 6
+[2025-11-23 02:37:49] POST request received.
+[2025-11-23 02:37:49] Patent ID: 4, User ID: 6, Rating: 4
+[2025-11-23 02:37:49] Preparing to insert new review.
+[2025-11-23 02:37:49] Review inserted successfully.
+[2025-11-23 02:37:49] Redirecting back to patent view.
+[2025-11-23 23:05:23] Review submission script started.
+[2025-11-23 23:05:23] User ID from session: 6
+[2025-11-23 23:05:23] POST request received.
+[2025-11-23 23:05:23] Patent ID: 1, User ID: 6, Rating: 4
+[2025-11-23 23:05:23] Preparing to insert new review.
+[2025-11-23 23:05:23] Review inserted successfully.
+[2025-11-23 23:05:23] Redirecting back to patent view.
