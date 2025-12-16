@@ -1,67 +1,77 @@
 <?php
-require_once 'index.php';
+require_once 'database.php';
 
 // Initialize search variables
-$search = isset($_GET['search']) ? sanitize($_GET['search']) : '';
-$category = isset($_GET['category']) ? sanitize($_GET['category']) : '';
-$inventor = isset($_GET['inventor']) ? sanitize($_GET['inventor']) : '';
+$search = isset($_GET['search']) ? $_GET['search'] : '';
+$category = isset($_GET['category']) ? $_GET['category'] : '';
+$inventor = isset($_GET['inventor']) ? $_GET['inventor'] : '';
 
 // Build query for approved patents only
 $where_conditions = ["p.status = 'approved'"];
 $params = [];
+$types = "";
 
 if (!empty($search)) {
     $where_conditions[] = "(p.title LIKE ? OR p.description LIKE ?)";
     $params[] = "%$search%";
     $params[] = "%$search%";
+    $types .= "ss";
 }
 
 if (!empty($category)) {
     $where_conditions[] = "p.category = ?";
     $params[] = $category;
+    $types .= "s";
 }
 
 if (!empty($inventor)) {
     $where_conditions[] = "u.name LIKE ?";
     $params[] = "%$inventor%";
+    $types .= "s";
 }
 
 $where_clause = implode(' AND ', $where_conditions);
 
 // Get search results
-try {
-    $stmt = $conn->prepare("SELECT p.*, u.name as inventor_name, u.organization,
+$patents = [];
+$sql = "SELECT p.*, u.name as inventor_name, u.organization,
                           COUNT(d.id) as document_count
                           FROM patent_applications p
                           JOIN users u ON p.user_id = u.id
                           LEFT JOIN documents d ON p.id = d.patent_application_id
                           WHERE $where_clause
                           GROUP BY p.id
-                          ORDER BY p.approved_at DESC");
-    $stmt->execute($params);
-    $patents = $stmt->fetchAll(PDO::FETCH_ASSOC);
-} catch(PDOException $e) {
-    $patents = [];
+                          ORDER BY p.approved_at DESC";
+
+$stmt = $conn->prepare($sql);
+if ($stmt) {
+    if (!empty($types)) {
+        $stmt->bind_param($types, ...$params);
+    }
+    $stmt->execute();
+    $result = $stmt->get_result();
+    $patents = $result->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
 }
 
 // Get categories for filter dropdown
-try {
-    $stmt = $conn->query("SELECT DISTINCT category FROM patent_applications WHERE status = 'approved' ORDER BY category");
-    $categories = $stmt->fetchAll(PDO::FETCH_ASSOC);
-} catch(PDOException $e) {
-    $categories = [];
+$categories = [];
+$result = $conn->query("SELECT DISTINCT category FROM patent_applications WHERE status = 'approved' ORDER BY category");
+if ($result) {
+    $categories = $result->fetch_all(MYSQLI_ASSOC);
 }
 
 // Get statistics
-try {
-    $stmt = $conn->query("SELECT COUNT(*) as total FROM patent_applications WHERE status = 'approved'");
-    $total_patents = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
+$total_patents = 0;
+$result = $conn->query("SELECT COUNT(*) as total FROM patent_applications WHERE status = 'approved'");
+if ($result) {
+    $total_patents = $result->fetch_assoc()['total'];
+}
 
-    $stmt = $conn->query("SELECT COUNT(DISTINCT user_id) as total_inventors FROM patent_applications WHERE status = 'approved'");
-    $total_inventors = $stmt->fetch(PDO::FETCH_ASSOC)['total_inventors'];
-} catch(PDOException $e) {
-    $total_patents = 0;
-    $total_inventors = 0;
+$total_inventors = 0;
+$result = $conn->query("SELECT COUNT(DISTINCT user_id) as total_inventors FROM patent_applications WHERE status = 'approved'");
+if ($result) {
+    $total_inventors = $result->fetch_assoc()['total_inventors'];
 }
 ?>
 

@@ -2,17 +2,29 @@
 session_start();
 require_once 'database.php';
 
+// Load centralized categories
+$categories = include __DIR__ . '/data/categories.php';
+// Merge subcategories for client-side population
+$all_subcategories = $categories['patent_categories'] + $categories['utility_model_categories'];
+$all_subcategories['Other'] = $categories['other_ip'];
+
 $search_query = $_GET['query'] ?? '';
 $search_category = $_GET['category'] ?? '';
+$search_subcategory = $_GET['subcategory'] ?? '';
 $search_inventor = $_GET['inventor'] ?? '';
 $search_date = $_GET['date'] ?? '';
 $patents = [];
 $message = '';
 
+// Pagination
+$limit = min(100, max(1, intval($_GET['limit'] ?? 20)));
+$page = max(1, intval($_GET['page'] ?? 1));
+$offset = ($page - 1) * $limit;
+
 $sql = "SELECT p.id, p.title, p.description, p.category, p.approved_at, u.name as inventor_name 
-        FROM patent_applications p 
-        JOIN users u ON p.user_id = u.id 
-        WHERE p.status = 'approved'";
+    FROM patent_applications p 
+    JOIN users u ON p.user_id = u.id 
+    WHERE p.status = 'approved'";
 $params = [];
 $types = '';
 
@@ -22,7 +34,12 @@ if (!empty($search_query)) {
     $params[] = '%' . $search_query . '%';
     $types .= 'ss';
 }
-if (!empty($search_category)) {
+// If subcategory provided (for utility models), use that; otherwise use selected category
+if (!empty($search_subcategory)) {
+    $sql .= " AND p.subcategory = ?";
+    $params[] = $search_subcategory;
+    $types .= 's';
+} else if (!empty($search_category)) {
     $sql .= " AND p.category = ?";
     $params[] = $search_category;
     $types .= 's';
@@ -38,7 +55,12 @@ if (!empty($search_date)) {
     $types .= 's';
 }
 
-$sql .= " ORDER BY p.approved_at DESC";
+$sql .= " ORDER BY p.approved_at DESC LIMIT ? OFFSET ?";
+
+// append pagination params
+$params[] = $limit;
+$params[] = $offset;
+$types .= 'ii';
 
 $stmt = $conn->prepare($sql);
 if ($stmt) {
@@ -99,8 +121,16 @@ body {
                         <option value="Machinery" <?php echo ($search_category == 'Machinery') ? 'selected' : ''; ?>>Machinery</option>
                         <option value="Fertilizer" <?php echo ($search_category == 'Fertilizer') ? 'selected' : ''; ?>>Fertilizer</option>
                         <option value="Technology" <?php echo ($search_category == 'Technology') ? 'selected' : ''; ?>>Technology</option>
+                        <option value="Utility Model" <?php echo ($search_category == 'Utility Model') ? 'selected' : ''; ?>>Utility Model</option>
                         <option value="Other" <?php echo ($search_category == 'Other') ? 'selected' : ''; ?>>Other</option>
                     </select>
+                </div>
+                <div class="col-md-3">
+                    <div id="subcategory-container" style="display:none;">
+                        <select id="subcategory" name="subcategory" class="form-select">
+                            <option value="">All Subcategories</option>
+                        </select>
+                    </div>
                 </div>
                 <div class="col-md-3">
                     <input type="text" name="inventor" class="form-control" placeholder="Search by inventor name" value="<?php echo htmlspecialchars($search_inventor); ?>">
@@ -136,7 +166,58 @@ body {
                 </div>
             <?php endforeach; ?>
         </div>
+        <!-- Pagination controls -->
+        <nav aria-label="Search results pagination" class="mt-3">
+            <ul class="pagination">
+                <?php if ($page > 1): ?>
+                    <li class="page-item"><a class="page-link" href="?<?php echo http_build_query(array_merge($_GET, ['page' => $page - 1])); ?>">Previous</a></li>
+                <?php endif; ?>
+                <li class="page-item"><a class="page-link" href="?<?php echo http_build_query(array_merge($_GET, ['page' => $page + 1])); ?>">Next</a></li>
+            </ul>
+        </nav>
     <?php endif; ?>
 </div>
 
 <?php include 'footer.php'; ?>
+
+<script>
+const allSubcategories = <?php echo json_encode($all_subcategories, JSON_UNESCAPED_UNICODE); ?>;
+const searchCategorySelect = document.querySelector('select[name="category"]');
+const searchSubContainer = document.getElementById('subcategory-container');
+const searchSubSelect = document.getElementById('subcategory');
+
+function populateSearchSubcategories() {
+    searchSubSelect.innerHTML = '<option value="">All Subcategories</option>';
+    for (const group in allSubcategories) {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = group;
+        allSubcategories[group].forEach(item => {
+            const opt = document.createElement('option');
+            opt.value = item;
+            opt.textContent = item;
+            optgroup.appendChild(opt);
+        });
+        searchSubSelect.appendChild(optgroup);
+    }
+}
+
+if (searchCategorySelect) {
+    searchCategorySelect.addEventListener('change', function() {
+        if (this.value && this.value !== '') {
+            populateSearchSubcategories();
+            searchSubContainer.style.display = 'block';
+        } else {
+            searchSubContainer.style.display = 'none';
+            searchSubSelect.value = '';
+        }
+    });
+
+    // Show on load if category is set
+    if (searchCategorySelect.value && searchCategorySelect.value !== '') {
+        populateSearchSubcategories();
+        searchSubContainer.style.display = 'block';
+        const pre = <?php echo json_encode($search_subcategory); ?>;
+        if (pre) searchSubSelect.value = pre;
+    }
+}
+</script>

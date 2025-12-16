@@ -1,5 +1,22 @@
 <?php
-require_once 'index.php';
+session_start(); // Start session at the very beginning
+require_once 'database.php';
+// Load centralized categories
+$categories = include __DIR__ . '/data/categories.php';
+// Merge subcategories for client-side population
+$all_subcategories = $categories['patent_categories'] + $categories['utility_model_categories'];
+$all_subcategories['Other'] = $categories['other_ip'];
+// require_once 'functions.php'; // If there were other global functions, they would go here
+
+// Simple check for logged-in status
+function isLoggedIn() {
+    return isset($_SESSION['user_id']);
+}
+
+// Function to generate a unique patent registration number
+function generatePatentNumber() {
+    return 'AGP-' . date('Y') . '-' . substr(uniqid(), -4);
+}
 
 // Check if user is logged in and is an inventor
 if (!isLoggedIn() || $_SESSION['role'] !== 'inventor') {
@@ -15,58 +32,86 @@ $edit_id = isset($_GET['edit']) ? (int)$_GET['edit'] : 0;
 $edit_data = null;
 
 if ($edit_id > 0) {
-    try {
-        $stmt = $conn->prepare("SELECT * FROM patent_applications WHERE id = ? AND user_id = ?");
-        $stmt->execute([$edit_id, $_SESSION['user_id']]);
-        $edit_data = $stmt->fetch(PDO::FETCH_ASSOC);
+    $stmt = $conn->prepare("SELECT * FROM patent_applications WHERE id = ? AND user_id = ?");
+    if ($stmt) {
+        $stmt->bind_param("ii", $edit_id, $_SESSION['user_id']);
+        $stmt->execute();
+        $result = $stmt->get_result();
+        $edit_data = $result->fetch_assoc();
+        $stmt->close();
 
         if (!$edit_data) {
             $error = 'Patent application not found or access denied.';
             $edit_id = 0;
         }
-    } catch(PDOException $e) {
-        $error = 'Error loading patent application.';
+    } else {
+        $error = 'Error preparing to load patent application.';
         $edit_id = 0;
     }
 }
 
 // Handle form submission
 if ($_SERVER["REQUEST_METHOD"] == "POST") {
-    $title = sanitize($_POST['title']);
-    $description = sanitize($_POST['description']);
-    $category = sanitize($_POST['category']);
+    $title = $_POST['title'];
+    $description = $_POST['description'];
+    // Top-level category and optional subcategory
+    $category = $_POST['category'] ?? '';
+    $subcategory = !empty($_POST['subcategory']) ? $_POST['subcategory'] : null;
 
     if (empty($title) || empty($description) || empty($category)) {
         $error = 'Please fill in all required fields.';
     } else {
+        // Start transaction
+        $conn->begin_transaction();
         try {
             if ($edit_id > 0) {
-                // Update existing patent
-                $stmt = $conn->prepare("UPDATE patent_applications SET title = ?, description = ?, category = ?, status = 'submitted', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?");
-                $stmt->execute([$title, $description, $category, $edit_id, $_SESSION['user_id']]);
+                // Update existing patent (including subcategory)
+                $stmt = $conn->prepare("UPDATE patent_applications SET title = ?, description = ?, category = ?, subcategory = ?, status = 'submitted', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?");
+                if ($stmt) {
+                    $stmt->bind_param("ssssii", $title, $description, $category, $subcategory, $edit_id, $_SESSION['user_id']);
+                    $stmt->execute();
+                    $stmt->close();
+                    $patent_id = $edit_id;
+                    $success = 'Patent application updated successfully!';
 
-                $patent_id = $edit_id;
-                $success = 'Patent application updated successfully!';
-
-                // Log the update
-                $stmt = $conn->prepare("INSERT INTO audit_logs (user_id, action, table_name, record_id, new_values, ip_address) VALUES (?, 'UPDATE', 'patent_applications', ?, ?, ?)");
-                $stmt->execute([$_SESSION['user_id'], $patent_id, json_encode(['title' => $title, 'category' => $category]), $_SERVER['REMOTE_ADDR']]);
+                    // Log the update
+                    $stmt = $conn->prepare("INSERT INTO audit_logs (user_id, action, table_name, record_id, new_values, ip_address) VALUES (?, 'UPDATE', 'patent_applications', ?, ?, ?)");
+                    if ($stmt) {
+                        $new_values_json = json_encode(['title' => $title, 'category' => $category]);
+                        $stmt->bind_param("iiss", $_SESSION['user_id'], $patent_id, $new_values_json, $_SERVER['REMOTE_ADDR']);
+                        $stmt->execute();
+                        $stmt->close();
+                    }
+                }
             } else {
                 // Create new patent
                 $patent_number = generatePatentNumber();
-                $stmt = $conn->prepare("INSERT INTO patent_applications (user_id, title, description, category, patent_registration_number, status) VALUES (?, ?, ?, ?, ?, 'submitted')");
-                $stmt->execute([$_SESSION['user_id'], $title, $description, $category, $patent_number]);
+                $stmt = $conn->prepare("INSERT INTO patent_applications (user_id, title, description, category, subcategory, patent_registration_number, status) VALUES (?, ?, ?, ?, ?, ?, 'submitted')");
+                if ($stmt) {
+                    $stmt->bind_param("isssss", $_SESSION['user_id'], $title, $description, $category, $subcategory, $patent_number);
+                    $stmt->execute();
+                    $patent_id = $conn->insert_id;
+                    $stmt->close();
+                    $success = 'Patent application submitted successfully! Your patent registration number is: ' . $patent_number;
 
-                $patent_id = $conn->lastInsertId();
-                $success = 'Patent application submitted successfully! Your patent registration number is: ' . $patent_number;
+                    // Log the creation
+                    $stmt = $conn->prepare("INSERT INTO audit_logs (user_id, action, table_name, record_id, new_values, ip_address) VALUES (?, 'CREATE', 'patent_applications', ?, ?, ?)");
+                    if ($stmt) {
+                        $new_values_json = json_encode(['title' => $title, 'category' => $category, 'patent_number' => $patent_number]);
+                        $stmt->bind_param("iiss", $_SESSION['user_id'], $patent_id, $new_values_json, $_SERVER['REMOTE_ADDR']);
+                        $stmt->execute();
+                        $stmt->close();
+                    }
 
-                // Log the creation
-                $stmt = $conn->prepare("INSERT INTO audit_logs (user_id, action, table_name, record_id, new_values, ip_address) VALUES (?, 'CREATE', 'patent_applications', ?, ?, ?)");
-                $stmt->execute([$_SESSION['user_id'], $patent_id, json_encode(['title' => $title, 'category' => $category, 'patent_number' => $patent_number]), $_SERVER['REMOTE_ADDR']]);
-
-                // Create notification for admin
-                $stmt = $conn->prepare("INSERT INTO notifications (user_id, title, message, type) SELECT id, 'New Patent Application', ?, 'info' FROM users WHERE role = 'admin'");
-                $stmt->execute(['A new patent application "' . $title . '" has been submitted and requires review.']);
+                    // Create notification for admin
+                    $stmt = $conn->prepare("INSERT INTO notifications (user_id, title, message, type) SELECT id, 'New Patent Application', ?, 'info' FROM users WHERE role = 'admin'");
+                    if ($stmt) {
+                        $message_text = 'A new patent application "' . $title . '" has been submitted and requires review.';
+                        $stmt->bind_param("s", $message_text);
+                        $stmt->execute();
+                        $stmt->close();
+                    }
+                }
             }
 
             // Handle file uploads
@@ -101,23 +146,34 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                         if (move_uploaded_file($file_tmp, $file_path)) {
                             // Save file info to database
                             $stmt = $conn->prepare("INSERT INTO documents (patent_application_id, filename, original_name, file_path, file_type, file_size) VALUES (?, ?, ?, ?, ?, ?)");
-                            $stmt->execute([$patent_id, $new_filename, $filename, $file_path, $file_ext, $file_size]);
+                            if ($stmt) {
+                                $stmt->bind_param("issssi", $patent_id, $new_filename, $filename, $file_path, $file_ext, $file_size);
+                                $stmt->execute();
+                                $stmt->close();
 
-                            // Log file upload
-                            $stmt = $conn->prepare("INSERT INTO audit_logs (user_id, action, table_name, record_id, new_values, ip_address) VALUES (?, 'UPLOAD', 'documents', ?, ?, ?)");
-                            $stmt->execute([$_SESSION['user_id'], $conn->lastInsertId(), json_encode(['filename' => $filename, 'patent_id' => $patent_id]), $_SERVER['REMOTE_ADDR']]);
+                                // Log file upload
+                                $stmt = $conn->prepare("INSERT INTO audit_logs (user_id, action, table_name, record_id, new_values, ip_address) VALUES (?, 'UPLOAD', 'documents', ?, ?, ?)");
+                                if ($stmt) {
+                                    $new_values_json = json_encode(['filename' => $filename, 'patent_id' => $patent_id]);
+                                    $stmt->bind_param("iiss", $_SESSION['user_id'], $conn->insert_id, $new_values_json, $_SERVER['REMOTE_ADDR']);
+                                    $stmt->execute();
+                                    $stmt->close();
+                                }
+                            }
                         }
                     }
                 }
             }
 
+            $conn->commit();
             if (empty($error)) {
-                header("Location: dashboard.php");
+                header("Location: view_patent.php?id=" . $patent_id);
                 exit();
             }
 
-        } catch(PDOException $e) {
-            $error = 'Error saving patent application. Please try again.';
+        } catch(Exception $e) {
+            $conn->rollback();
+            $error = 'Error saving patent application. Please try again. ' . $e->getMessage();
         }
     }
 }
@@ -471,31 +527,47 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                                             <i class="fas fa-tag me-2"></i>Category *
                                         </label>
                                         <select class="form-select" id="category" name="category" required>
-                                            <option value="">Select category</option>
-                                            <option value="crop_protection" <?php echo ($edit_data && $edit_data['category'] == 'crop_protection') ? 'selected' : ''; ?>>
-                                                Crop Protection
-                                            </option>
-                                            <option value="fertilizers" <?php echo ($edit_data && $edit_data['category'] == 'fertilizers') ? 'selected' : ''; ?>>
-                                                Fertilizers & Soil Management
-                                            </option>
-                                            <option value="machinery" <?php echo ($edit_data && $edit_data['category'] == 'machinery') ? 'selected' : ''; ?>>
-                                                Agricultural Machinery
-                                            </option>
-                                            <option value="biotechnology" <?php echo ($edit_data && $edit_data['category'] == 'biotechnology') ? 'selected' : ''; ?>>
-                                                Biotechnology
-                                            </option>
-                                            <option value="irrigation" <?php echo ($edit_data && $edit_data['category'] == 'irrigation') ? 'selected' : ''; ?>>
-                                                Irrigation Systems
-                                            </option>
-                                            <option value="post_harvest" <?php echo ($edit_data && $edit_data['category'] == 'post_harvest') ? 'selected' : ''; ?>>
-                                                Post-Harvest Technology
-                                            </option>
-                                            <option value="organic_farming" <?php echo ($edit_data && $edit_data['category'] == 'organic_farming') ? 'selected' : ''; ?>>
-                                                Organic Farming
-                                            </option>
-                                            <option value="other" <?php echo ($edit_data && $edit_data['category'] == 'other') ? 'selected' : ''; ?>>
-                                                Other
-                                            </option>
+                                            <option value="">Select a main category...</option>
+                                            <optgroup label="Patent Categories">
+                                                <?php foreach (array_keys($categories['patent_categories']) as $cat): ?>
+                                                    <option value="<?php echo htmlspecialchars($cat); ?>" <?php echo ($edit_data && $edit_data['category'] == $cat) ? 'selected' : ''; ?>>
+                                                        <?php echo htmlspecialchars($cat); ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </optgroup>
+                                            <optgroup label="Utility Model Categories">
+                                                <?php foreach (array_keys($categories['utility_model_categories']) as $cat): ?>
+                                                    <option value="<?php echo htmlspecialchars($cat); ?>" <?php echo ($edit_data && $edit_data['category'] == $cat) ? 'selected' : ''; ?>>
+                                                        <?php echo htmlspecialchars($cat); ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </optgroup>
+                                            <optgroup label="Other IP Rights">
+                                                <?php foreach ($categories['other_ip'] as $cat): ?>
+                                                    <option value="<?php echo htmlspecialchars($cat); ?>" <?php echo ($edit_data && $edit_data['category'] == $cat) ? 'selected' : ''; ?>>
+                                                        <?php echo htmlspecialchars($cat); ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </optgroup>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="col-12">
+                                    <div id="utility-subcategory-container" class="mb-3" style="display:none;">
+                                        <label for="utility_subcategory" class="form-label">Utility Model Subcategory</label>
+                                        <select id="utility_subcategory" name="utility_subcategory" class="form-select">
+                                            <option value="">Select a utility model subcategory</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="row">
+                                <div class="col-12">
+                                    <div id="subcategory-container" class="mb-3" style="display:none;">
+                                        <label for="subcategory" class="form-label">Subcategory</label>
+                                        <select id="subcategory" name="subcategory" class="form-select">
+                                            <option value="">Select a subcategory</option>
                                         </select>
                                     </div>
                                 </div>
@@ -583,6 +655,48 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 return false;
             }
         });
+    </script>
+    <script>
+        const allSubcategories = <?php echo json_encode($all_subcategories, JSON_UNESCAPED_UNICODE); ?>;
+        const selectedSubcategory = "<?php echo $edit_data ? htmlspecialchars($edit_data['subcategory']) : ''; ?>";
+        const categorySelect = document.getElementById('category');
+        const subcategoryContainer = document.getElementById('subcategory-container');
+        const subcategorySelect = document.getElementById('subcategory');
+
+        function populateSubcategories() {
+            const selectedCategory = categorySelect.value;
+            // Clear previous options
+            subcategorySelect.innerHTML = '<option value="">Select a subcategory...</option>';
+
+            if (selectedCategory && allSubcategories[selectedCategory]) {
+                const subcategories = allSubcategories[selectedCategory];
+                if (subcategories.length > 0) {
+                    subcategories.forEach(item => {
+                        const opt = document.createElement('option');
+                        opt.value = item;
+                        opt.textContent = item;
+                        if (item === selectedSubcategory) {
+                            opt.selected = true;
+                        }
+                        subcategorySelect.appendChild(opt);
+                    });
+                    subcategoryContainer.style.display = 'block';
+                } else {
+                    subcategoryContainer.style.display = 'none';
+                }
+            } else {
+                subcategoryContainer.style.display = 'none';
+            }
+        }
+
+        if (categorySelect) {
+            categorySelect.addEventListener('change', populateSubcategories);
+
+            // On initial load, populate if a category is already selected
+            if (categorySelect.value) {
+                populateSubcategories();
+            }
+        }
     </script>
 </body>
 </html>

@@ -105,6 +105,9 @@
                             <li class="nav-item">
                                 <a class="nav-link" href="manage_users.php">Manage Users</a>
                             </li>
+                            <li class="nav-item">
+                                <a class="nav-link" href="patent_analytics.php">Analytics</a>
+                            </li>
                         <?php elseif ($_SESSION['role'] == 'inventor'): ?>
                             <li class="nav-item">
                                 <a class="nav-link" href="inventor_dashboard.php">Inventor Dashboard</a>

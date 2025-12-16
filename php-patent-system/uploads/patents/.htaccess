@@ -1,0 +1,19 @@
+# Prevent directory listing
+Options -Indexes
+
+# Deny execution of script files in uploads
+<FilesMatch "\.(php|php5|phtml|phps|shtml|pl|py|jsp|asp|aspx)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Recommended: allow serving static files (images, pdfs)
+<FilesMatch "\.(jpg|jpeg|png|gif|pdf|doc|docx|txt)$">
+    <IfModule mod_headers.c>
+        Header set X-Content-Type-Options "nosniff"
+    </IfModule>
+</FilesMatch>

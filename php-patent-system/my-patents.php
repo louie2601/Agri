@@ -180,7 +180,7 @@ $conn->close();
                 </div>
                 <div class="col-md-3">
                     <div class="h4 text-warning mb-1">
-                        <?php echo count(array_filter($patents, fn($p) => $p['status'] === 'pending')); ?>
+                        <?php echo count(array_filter($patents, fn($p) => in_array($p['status'], ['pending','submitted','under_review']))); ?>
                     </div>
                     <small class="text-muted">In Review</small>
                 </div>
@@ -231,6 +231,8 @@ $conn->close();
                                             <?php
                                             $status_info = [
                                                 'pending' => ['class' => 'bg-warning text-dark', 'icon' => 'fas fa-clock'],
+                                                'submitted' => ['class' => 'bg-warning text-dark', 'icon' => 'fas fa-clock'],
+                                                'under_review' => ['class' => 'bg-warning text-dark', 'icon' => 'fas fa-clock'],
                                                 'approved' => ['class' => 'bg-success', 'icon' => 'fas fa-check-circle'],
                                                 'rejected' => ['class' => 'bg-danger', 'icon' => 'fas fa-times-circle']
                                             ];

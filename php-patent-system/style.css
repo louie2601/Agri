@@ -171,7 +171,7 @@ main {
 .card-title {
     color: var(--primary-green) !important;
     font-weight: 700 !important;
-    font-size: 1.75rem !important;
+    font-size: 1.10rem !important;
     margin-bottom: 1.5rem !important;
     position: relative;
     display: inline-block;

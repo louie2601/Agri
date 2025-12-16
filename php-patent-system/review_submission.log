@@ -32,3 +32,17 @@ Fix applied to profile.php to handle null created_at and updated_at dates.
 [2025-11-23 23:05:23] Preparing to insert new review.
 [2025-11-23 23:05:23] Review inserted successfully.
 [2025-11-23 23:05:23] Redirecting back to patent view.
+[2025-12-10 05:53:50] Review submission script started.
+[2025-12-10 05:53:51] User ID from session: 10008
+[2025-12-10 05:53:51] POST request received.
+[2025-12-10 05:53:51] Patent ID: 3966, User ID: 10008, Rating: 4
+[2025-12-10 05:53:51] Preparing to insert new review.
+[2025-12-10 05:53:51] Review inserted successfully.
+[2025-12-10 05:53:51] Redirecting back to patent view.
+[2025-12-15 10:00:58] Review submission script started.
+[2025-12-15 10:00:58] User ID from session: 10008
+[2025-12-15 10:00:58] POST request received.
+[2025-12-15 10:00:58] Patent ID: 5175, User ID: 10008, Rating: 3
+[2025-12-15 10:00:58] Preparing to insert new review.
+[2025-12-15 10:00:58] Review inserted successfully.
+[2025-12-15 10:00:58] Redirecting back to patent view.

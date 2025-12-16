@@ -56,6 +56,16 @@ if ($patent_id) {
         $file_stmt->close();
 
     
+        // Fetch owners
+        $owners = [];
+        $owner_stmt = $conn->prepare("SELECT * FROM patent_owners WHERE patent_application_id = ?");
+        $owner_stmt->bind_param("i", $patent_id);
+        $owner_stmt->execute();
+        $owner_result = $owner_stmt->get_result();
+        while ($row = $owner_result->fetch_assoc()) {
+            $owners[] = $row;
+        }
+        $owner_stmt->close();
 
         // Fetch existing admin reviews
 
@@ -161,6 +171,27 @@ include 'header.php';
             <div class="patent-details-card">
                 <h3><?php echo htmlspecialchars($patent['title']); ?></h3>
                 <p><strong>Inventor:</strong> <?php echo htmlspecialchars($patent['inventor_name']); ?> (<?php echo htmlspecialchars($patent['inventor_email']); ?>)</p>
+                
+                <!-- Display Owners -->
+                <?php if (!empty($owners)): ?>
+                    <p><strong>Owner(s) / Author(s):</strong></p>
+                    <ul>
+                        <?php foreach ($owners as $owner): ?>
+                            <li>
+                                <?php echo htmlspecialchars($owner['owner_name']); ?>
+                                <?php if (!empty($owner['owner_organization'])): ?>
+                                    <em>(<?php echo htmlspecialchars($owner['owner_organization']); ?>)</em>
+                                <?php endif; ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+
+                <p><strong>IP Status:</strong> <?php echo htmlspecialchars(ucfirst($patent['ip_status'])); ?></p>
+                <?php if ($patent['date_registered'] && $patent['date_registered'] != '0000-00-00'): ?>
+                    <p><strong>Date Registered:</strong> <?php echo date('F j, Y', strtotime($patent['date_registered'])); ?></p>
+                <?php endif; ?>
+
                 <p><strong>Category:</strong> <?php echo htmlspecialchars($patent['category']); ?></p>
                 <p><strong>Status:</strong> <span class="status <?php echo $patent['status']; ?>"><?php echo htmlspecialchars($patent['status']); ?></span></p>
                 <p><strong>Submission Date:</strong> <?php echo htmlspecialchars($patent['date_submitted']); ?></p>
@@ -336,6 +367,5 @@ include 'header.php';
             }
         });
     </script>
-<?php include 'footer.php'; ?>
 <?php include 'footer.php'; ?>
 <?php $conn->close(); ?>

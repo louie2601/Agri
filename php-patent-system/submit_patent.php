@@ -1,6 +1,11 @@
 <?php
 session_start();
 require_once 'database.php';
+// Load centralized categories
+$categories = include __DIR__ . '/data/categories.php';
+// Merge all subcategory groups into one structure for the subcategory select
+$all_subcategories = $categories['patent_categories'] + $categories['utility_model_categories'];
+$all_subcategories['Other'] = $categories['other_ip'];
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] != 'inventor') {
     header("Location: login.php");
@@ -13,19 +18,76 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $user_id = $_SESSION['user_id'];
     $title = $_POST['title'];
     $description = $_POST['description'];
-    $category = $_POST['category'];
+    // Top-level category and optional subcategory
+    $category = $_POST['category'] ?? '';
+    $subcategory = !empty($_POST['subcategory']) ? $_POST['subcategory'] : null;
     $declaration = isset($_POST['declaration']) ? 1 : 0;
 
     if (!$declaration) {
         $message = "You must agree to the declaration of originality.";
     } else {
-        // Insert patent application into the database
-        $stmt = $conn->prepare("INSERT INTO patent_applications (user_id, title, description, category) VALUES (?, ?, ?, ?)");
-        $stmt->bind_param("isss", $user_id, $title, $description, $category);
+        // Insert patent application into the database (store both category and subcategory if present)
+        try {
+            $stmt = $conn->prepare("INSERT INTO patent_applications (user_id, title, description, category, subcategory) VALUES (?, ?, ?, ?, ?)");
+            $stmt->bind_param("issss", $user_id, $title, $description, $category, $subcategory);
+        } catch (mysqli_sql_exception $e) {
+            // If the DB doesn't have `subcategory` yet, fall back to inserting without it
+            if (strpos($e->getMessage(), "Unknown column 'subcategory'") !== false || strpos($e->getMessage(), 'Unknown column') !== false) {
+                // Notify (non-fatal) and retry without subcategory
+                $message .= "Note: database schema missing 'subcategory' column. Inserting without subcategory. Please run migrations. ";
+                $stmt = $conn->prepare("INSERT INTO patent_applications (user_id, title, description, category) VALUES (?, ?, ?, ?)");
+                $stmt->bind_param("isss", $user_id, $title, $description, $category);
+            } else {
+                // Unexpected DB error
+                $message = "Database error: " . $e->getMessage();
+                $stmt = null;
+            }
+        }
 
-        if ($stmt->execute()) {
+        if ($stmt && $stmt->execute()) {
             $patent_id = $stmt->insert_id;
             $stmt->close();
+
+                // After creating the patent record, try to update additional fields if DB supports them
+                $ip_status = $_POST['ip_status'] ?? 'proposed';
+                $date_registered = !empty($_POST['date_registered']) ? $_POST['date_registered'] : null;
+                $design_model = !empty($_POST['design_model']) ? $_POST['design_model'] : null;
+
+                try {
+                    $upd = $conn->prepare("UPDATE patent_applications SET ip_status = ?, date_registered = ?, design_model = ? WHERE id = ?");
+                    $upd->bind_param('sssi', $ip_status, $date_registered, $design_model, $patent_id);
+                    $upd->execute();
+                    $upd->close();
+                } catch (mysqli_sql_exception $e) {
+                    // If columns don't exist, warn and continue
+                    if (strpos($e->getMessage(), 'Unknown column') !== false) {
+                        $message .= "Note: some new fields (ip_status/date_registered/design_model) are not present in the database. Run migrations to enable them.";
+                    } else {
+                        $message .= "Database error updating extra fields: " . $e->getMessage();
+                    }
+                }
+
+                // Insert owners if provided
+                if (!empty($_POST['owners']) && is_array($_POST['owners'])) {
+                    try {
+                        $owner_stmt = $conn->prepare("INSERT INTO patent_owners (patent_application_id, owner_name, owner_contact, owner_organization) VALUES (?, ?, ?, ?)");
+                        foreach ($_POST['owners'] as $owner) {
+                            $oname = $owner['name'] ?? null;
+                            if (!$oname) continue; // skip empty
+                            $ocontact = $owner['contact'] ?? null;
+                            $oorg = $owner['organization'] ?? null;
+                            $owner_stmt->bind_param('isss', $patent_id, $oname, $ocontact, $oorg);
+                            $owner_stmt->execute();
+                        }
+                        $owner_stmt->close();
+                    } catch (mysqli_sql_exception $e) {
+                        if (strpos($e->getMessage(), 'doesn\'t exist') !== false || strpos($e->getMessage(), 'Unknown table') !== false) {
+                            $message .= " Note: owners table not present; run migrations to enable multiple owners support.";
+                        } else {
+                            $message .= " Database error inserting owners: " . $e->getMessage();
+                        }
+                    }
+                }
 
             // Handle file uploads
             if (isset($_FILES['supporting_files']) && count($_FILES['supporting_files']['name']) > 0) {
@@ -80,6 +142,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $notification_stmt->execute();
             }
             $notification_stmt->close();
+
+            // Redirect to the new patent's detail page
+            header("Location: view_patent.php?id=" . $patent_id);
+            exit();
         } else {
             $message = "Error submitting patent application: " . $stmt->error;
         }
@@ -118,8 +184,48 @@ include 'header.php';
                     <option value="Machinery">Machinery</option>
                     <option value="Fertilizer">Fertilizer</option>
                     <option value="Technology">Technology</option>
+                    <option value="Utility Model">Utility Model</option>
                     <option value="Other">Other</option>
                 </select>
+            </div>
+
+                <div class="mb-3 text-start">
+                    <label for="ip_status" class="form-label">IP Status:</label>
+                    <select id="ip_status" name="ip_status" class="form-select">
+                        <option value="proposed">Proposed</option>
+                        <option value="patented">Patented</option>
+                    </select>
+                </div>
+
+                <div class="mb-3 text-start">
+                    <label for="date_registered" class="form-label">Date Registered (if patented):</label>
+                    <input type="date" id="date_registered" name="date_registered" class="form-control">
+                </div>
+
+                <div class="mb-3 text-start">
+                    <label for="design_model" class="form-label">Design / Model:</label>
+                    <input type="text" id="design_model" name="design_model" class="form-control" placeholder="e.g. Design A, Model X (optional)">
+                </div>
+
+                <div class="mb-3 text-start">
+                    <label class="form-label">Owner(s) / Author(s):</label>
+                    <div id="owners-list">
+                        <div class="owner-entry mb-2">
+                            <input type="text" name="owners[0][name]" class="form-control mb-1" placeholder="Owner name" required>
+                            <input type="text" name="owners[0][contact]" class="form-control mb-1" placeholder="Contact (optional)">
+                            <input type="text" name="owners[0][organization]" class="form-control mb-1" placeholder="Organization (optional)">
+                        </div>
+                    </div>
+                    <button type="button" id="add-owner" class="btn btn-sm btn-outline-secondary mt-2">Add another owner</button>
+                    <div class="form-text">Add all owners/authors for this application.</div>
+                </div>
+
+            <div id="subcategory-container" class="mb-3 text-start" style="display:none;">
+                <label for="subcategory" class="form-label">Subcategory:</label>
+                <select id="subcategory" name="subcategory" class="form-select">
+                    <option value="">Select a subcategory</option>
+                </select>
+                <div class="form-text">Choose a specific subcategory for more accurate categorization (optional).</div>
             </div>
 
             <div class="mb-3 text-start">
@@ -139,3 +245,71 @@ include 'header.php';
 </div>
 
 <?php include 'footer.php'; ?>
+
+<script>
+// Merged subcategories data from PHP
+const allSubcategories = <?php echo json_encode($all_subcategories, JSON_UNESCAPED_UNICODE); ?>;
+const categorySelect = document.getElementById('category');
+const subcategoryContainer = document.getElementById('subcategory-container');
+const subcategorySelect = document.getElementById('subcategory');
+
+function populateSubcategories() {
+    subcategorySelect.innerHTML = '<option value="">Select a subcategory</option>';
+    for (const group in allSubcategories) {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = group;
+        allSubcategories[group].forEach(item => {
+            const opt = document.createElement('option');
+            opt.value = item;
+            opt.textContent = item;
+            optgroup.appendChild(opt);
+        });
+        subcategorySelect.appendChild(optgroup);
+    }
+}
+
+categorySelect.addEventListener('change', function() {
+    if (this.value && this.value !== '') {
+        populateSubcategories();
+        subcategoryContainer.style.display = 'block';
+        subcategorySelect.required = false; // optional
+    } else {
+        subcategoryContainer.style.display = 'none';
+        subcategorySelect.value = '';
+    }
+});
+
+// Show on load if applicable
+if (categorySelect.value && categorySelect.value !== '') {
+    populateSubcategories();
+    subcategoryContainer.style.display = 'block';
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    const addOwnerBtn = document.getElementById('add-owner');
+    const ownersList = document.getElementById('owners-list');
+    let ownerIndex = 1;
+
+    addOwnerBtn.addEventListener('click', function() {
+        const newOwnerEntry = document.createElement('div');
+        newOwnerEntry.className = 'owner-entry mb-3 border-top pt-2';
+        
+        newOwnerEntry.innerHTML = `
+            <input type="text" name="owners[${ownerIndex}][name]" class="form-control mb-1" placeholder="Owner name" required>
+            <input type="text" name="owners[${ownerIndex}][contact]" class="form-control mb-1" placeholder="Contact (optional)">
+            <input type="text" name="owners[${ownerIndex}][organization]" class="form-control mb-1" placeholder="Organization (optional)">
+            <button type="button" class="btn btn-sm btn-outline-danger remove-owner">Remove</button>
+        `;
+        
+        ownersList.appendChild(newOwnerEntry);
+        ownerIndex++;
+    });
+
+    // Event delegation for remove buttons
+    ownersList.addEventListener('click', function(e) {
+        if (e.target && e.target.classList.contains('remove-owner')) {
+            e.target.closest('.owner-entry').remove();
+        }
+    });
+});
+</script>

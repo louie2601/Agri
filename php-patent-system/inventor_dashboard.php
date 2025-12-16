@@ -52,10 +52,10 @@ include 'header.php';
                                 <strong>Status:</strong> 
                                 <span class="badge 
                                     <?php 
-                                        if ($patent['status'] == 'pending') echo 'bg-warning text-dark';
-                                        else if ($patent['status'] == 'approved') echo 'bg-success';
-                                        else echo 'bg-danger';
-                                    ?>">
+                                            if (in_array($patent['status'], ['pending','submitted','under_review'])) echo 'bg-warning text-dark';
+                                            else if ($patent['status'] == 'approved') echo 'bg-success';
+                                            else echo 'bg-danger';
+                                        ?>">
                                     <?php echo htmlspecialchars($patent['status']); ?>
                                 </span>
                             </p>

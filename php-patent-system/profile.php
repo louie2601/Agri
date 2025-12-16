@@ -53,7 +53,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 }
 
 // Get user statistics
-$stmt = $conn->prepare("SELECT COUNT(*) as total_patents, SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved_patents, SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_patents FROM patent_applications WHERE user_id = ?");
+$stmt = $conn->prepare("SELECT COUNT(*) as total_patents, SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved_patents, SUM(CASE WHEN status IN ('submitted','under_review','pending') THEN 1 ELSE 0 END) as pending_patents FROM patent_applications WHERE user_id = ?");
 $stmt->bind_param("i", $user_id);
 $stmt->execute();
 $result = $stmt->get_result();

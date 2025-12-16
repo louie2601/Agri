@@ -19,7 +19,7 @@ if ($result) {
     $total_applications = $result->fetch_assoc()['count'];
 }
 
-$result = $conn->query("SELECT COUNT(*) as count FROM patent_applications WHERE status = 'pending'");
+$result = $conn->query("SELECT COUNT(*) as count FROM patent_applications WHERE status IN ('pending','submitted','under_review')");
 if ($result) {
     $pending_applications = $result->fetch_assoc()['count'];
 }
@@ -48,29 +48,27 @@ $notifications_result = $notifications_stmt->get_result();
 $notifications = $notifications_result->fetch_all(MYSQLI_ASSOC);
 $notifications_stmt->close();
 
-// Fetch monthly patent submission data for the last 12 months
-$monthly_submissions = [];
-$months = [];
-$current_year = date('Y');
-$current_month = date('n');
+// Fetch yearly patent submission data for the last 5 years
+$yearly_submissions = [];
+$years = [];
+$current_year = intval(date('Y'));
+$years_to_show = 5; // last N years
 
-for ($i = 0; $i < 12; $i++) {
-    $month_num = ($current_month - $i + 12 - 1) % 12 + 1;
-    $year_num = $current_year - floor(($current_month - $i - 1) / 12);
-    $month_name = date('M Y', mktime(0, 0, 0, $month_num, 1, $year_num));
-    $months[] = $month_name;
+for ($i = 0; $i < $years_to_show; $i++) {
+    $year_num = $current_year - $i;
+    $years[] = (string)$year_num;
 
-    $stmt = $conn->prepare("SELECT COUNT(*) as count FROM patent_applications WHERE YEAR(date_submitted) = ? AND MONTH(date_submitted) = ?");
-    $stmt->bind_param("ii", $year_num, $month_num);
+    $stmt = $conn->prepare("SELECT COUNT(*) as count FROM patent_applications WHERE YEAR(date_submitted) = ?");
+    $stmt->bind_param("i", $year_num);
     $stmt->execute();
     $result = $stmt->get_result();
-    $monthly_submissions[] = $result->fetch_assoc()['count'];
+    $yearly_submissions[] = (int)$result->fetch_assoc()['count'];
     $stmt->close();
 }
 
 // Reverse arrays to show oldest first
-$months = array_reverse($months);
-$monthly_submissions = array_reverse($monthly_submissions);
+$years = array_reverse($years);
+$yearly_submissions = array_reverse($yearly_submissions);
 
 // Fetch most rated patent
 $most_rated_patent = null;
@@ -148,8 +146,8 @@ include 'header.php';
     <div class="row mt-4">
         <div class="col-md-6">
             <div class="card p-4 shadow-lg h-100">
-                <h3 class="card-title text-success mb-4">Monthly Patent Submissions (Last 12 Months)</h3>
-                <canvas id="monthlySubmissionsChart"></canvas>
+                <h3 class="card-title text-success mb-4">Yearly Patent Submissions (Last 5 Years)</h3>
+                <canvas id="yearlySubmissionsChart"></canvas>
             </div>
         </div>
         <div class="col-md-6">
@@ -171,14 +169,14 @@ include 'header.php';
 
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        const ctx = document.getElementById('monthlySubmissionsChart').getContext('2d');
-        const monthlySubmissionsChart = new Chart(ctx, {
+        const ctx = document.getElementById('yearlySubmissionsChart').getContext('2d');
+        const yearlySubmissionsChart = new Chart(ctx, {
             type: 'bar',
             data: {
-                labels: <?php echo json_encode($months); ?>,
+                labels: <?php echo json_encode($years); ?>,
                 datasets: [{
                     label: 'Number of Submissions',
-                    data: <?php echo json_encode($monthly_submissions); ?>,
+                    data: <?php echo json_encode($yearly_submissions); ?>,
                     backgroundColor: 'rgba(75, 192, 192, 0.6)',
                     borderColor: 'rgba(75, 192, 192, 1)',
                     borderWidth: 1
@@ -197,7 +195,7 @@ include 'header.php';
                     x: {
                         title: {
                             display: true,
-                            text: 'Month'
+                            text: 'Year'
                         }
                     }
                 },
@@ -207,7 +205,7 @@ include 'header.php';
                     },
                     title: {
                         display: true,
-                        text: 'Monthly Patent Submissions'
+                        text: 'Yearly Patent Submissions'
                     }
                 }
             }

@@ -58,9 +58,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
     }
 }
 
-// Fetch all users
+// Pagination settings
+$records_per_page = 50;
+$page = isset($_GET['page']) && is_numeric($_GET['page']) ? (int)$_GET['page'] : 1;
+$offset = ($page - 1) * $records_per_page;
+
+// Get total number of users for pagination
+$total_records_result = $conn->query("SELECT COUNT(id) AS total FROM users");
+$total_records = $total_records_result->fetch_assoc()['total'];
+$total_pages = ceil($total_records / $records_per_page);
+
+// Fetch users for the current page
 $users = [];
-$result = $conn->query("SELECT id, name, email, role, organization, contact FROM users ORDER BY name ASC");
+$stmt = $conn->prepare("SELECT id, name, email, role, organization, contact FROM users ORDER BY name ASC LIMIT ? OFFSET ?");
+$stmt->bind_param("ii", $records_per_page, $offset);
+$stmt->execute();
+$result = $stmt->get_result();
+
 if ($result) {
     while ($row = $result->fetch_assoc()) {
         $users[] = $row;
@@ -68,6 +82,7 @@ if ($result) {
 } else {
     $message = "Error fetching users: " . $conn->error;
 }
+$stmt->close();
 
 $page_title = "Manage Users";
 include 'header.php';
@@ -183,6 +198,42 @@ include 'header.php';
                 </tbody>
             </table>
         </div>
+
+        <!-- Pagination Controls -->
+        <nav aria-label="Page navigation">
+            <ul class="pagination justify-content-center">
+                <!-- Previous Button -->
+                <li class="page-item <?php echo ($page <= 1) ? 'disabled' : ''; ?>">
+                    <a class="page-link" href="?page=<?php echo $page - 1; ?>">Previous</a>
+                </li>
+
+                <?php
+                // Page number links logic
+                $window = 2; // Number of pages to show around the current page
+                for ($i = 1; $i <= $total_pages; $i++):
+                    // Show first page, last page, and pages within the window
+                    if ($i == 1 || $i == $total_pages || ($i >= $page - $window && $i <= $page + $window)):
+                ?>
+                    <li class="page-item <?php echo ($i == $page) ? 'active' : ''; ?>">
+                        <a class="page-link" href="?page=<?php echo $i; ?>"><?php echo $i; ?></a>
+                    </li>
+                <?php
+                    // Add ellipsis if there's a gap
+                    elseif ($i == $page - $window - 1 || $i == $page + $window + 1):
+                ?>
+                    <li class="page-item disabled"><span class="page-link">...</span></li>
+                <?php
+                    endif;
+                endfor;
+                ?>
+
+                <!-- Next Button -->
+                <li class="page-item <?php echo ($page >= $total_pages) ? 'disabled' : ''; ?>">
+                    <a class="page-link" href="?page=<?php echo $page + 1; ?>">Next</a>
+                </li>
+            </ul>
+        </nav>
+
     <?php endif; ?>
     
 </div>

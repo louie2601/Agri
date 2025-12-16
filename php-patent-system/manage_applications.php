@@ -80,20 +80,45 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
     $stmt->close();
 }
 
-// Fetch all patent applications with latest feedback
+// Fetch patent applications with latest feedback (paginated)
 $patents = [];
+// Pagination for admin list
+$limit = min(200, max(1, intval($_GET['limit'] ?? 25)));
+$page = max(1, intval($_GET['page'] ?? 1));
+$offset = ($page - 1) * $limit;
+
 $sql = "SELECT pa.*, u.name as inventor_name, 
                (SELECT comments FROM reviews r WHERE r.patent_application_id = pa.id ORDER BY r.reviewed_at DESC LIMIT 1) as latest_feedback
         FROM patent_applications pa 
         JOIN users u ON pa.user_id = u.id 
-        ORDER BY pa.date_submitted DESC";
-$result = $conn->query($sql);
-if ($result) {
+        ORDER BY pa.date_submitted DESC
+        LIMIT ? OFFSET ?";
+
+$stmt = $conn->prepare($sql);
+if ($stmt) {
+    $stmt->bind_param('ii', $limit, $offset);
+    $stmt->execute();
+    $result = $stmt->get_result();
     while ($row = $result->fetch_assoc()) {
         $patents[] = $row;
     }
+    $stmt->close();
 } else {
     $message = "Error fetching patents: " . $conn->error;
+}
+
+// Batch fetch documents for patents on this page to avoid N+1 queries
+$filesByPatentId = [];
+if (!empty($patents)) {
+    $ids = array_map(function($p) { return (int)$p['id']; }, $patents);
+    $ids_list = implode(',', $ids);
+    $docs_sql = "SELECT patent_application_id, file_path FROM documents WHERE patent_application_id IN ($ids_list)";
+    $docs_result = $conn->query($docs_sql);
+    if ($docs_result) {
+        while ($drow = $docs_result->fetch_assoc()) {
+            $filesByPatentId[(int)$drow['patent_application_id']][] = $drow['file_path'];
+        }
+    }
 }
 
 
@@ -108,6 +133,15 @@ include 'header.php';
         <div class="alert alert-<?php echo (strpos($message, 'Error') !== false) ? 'danger' : 'success'; ?>" role="alert">
             <?php echo $message; ?>
         </div>
+        <!-- Pagination controls -->
+        <nav aria-label="Applications pagination" class="mt-3">
+            <ul class="pagination">
+                <?php if ($page > 1): ?>
+                    <li class="page-item"><a class="page-link" href="?<?php echo http_build_query(array_merge($_GET, ['page' => $page - 1])); ?>">Previous</a></li>
+                <?php endif; ?>
+                <li class="page-item"><a class="page-link" href="?<?php echo http_build_query(array_merge($_GET, ['page' => $page + 1])); ?>">Next</a></li>
+            </ul>
+        </nav>
     <?php endif; ?>
 
     <?php if (empty($patents)): ?>
@@ -140,7 +174,7 @@ include 'header.php';
                             <td>
                                 <span class="badge 
                                     <?php 
-                                        if ($patent['status'] == 'pending') echo 'bg-warning text-dark';
+                                        if ($patent['status'] == 'submitted' || $patent['status'] == 'under_review') echo 'bg-warning text-dark';
                                         else if ($patent['status'] == 'approved') echo 'bg-success';
                                         else echo 'bg-danger';
                                     ?>">
@@ -151,20 +185,16 @@ include 'header.php';
                             <td><?php echo htmlspecialchars($patent['patent_registration_number'] ?: 'N/A'); ?></td>
                             <td>
                                 <?php
-                                $file_stmt = $conn->prepare("SELECT file_path FROM documents WHERE patent_application_id = ?");
-                                $file_stmt->bind_param("i", $patent['id']);
-                                $file_stmt->execute();
-                                $file_result = $file_stmt->get_result();
-                                if ($file_result && $file_result->num_rows > 0) {
-                                    echo "<ul class='list-unstyled'>"; // Using list-unstyled for cleaner look in table
-                                    while ($file = $file_result->fetch_assoc()) {
-                                        echo "<li><a href='" . htmlspecialchars($file['file_path']) . "' target='_blank'>" . basename($file['file_path']) . "</a></li>";
+                                $files = $filesByPatentId[$patent['id']] ?? [];
+                                if (!empty($files)) {
+                                    echo "<ul class='list-unstyled'>";
+                                    foreach ($files as $fpath) {
+                                        echo "<li><a href='" . htmlspecialchars($fpath) . "' target='_blank'>" . basename($fpath) . "</a></li>";
                                     }
                                     echo "</ul>";
                                 } else {
                                     echo "No files";
                                 }
-                                $file_stmt->close();
                                 ?>
                             </td>
                             <td>
@@ -176,7 +206,7 @@ include 'header.php';
                                     <div class="d-flex flex-column gap-1">
                                         <button type="submit" name="action" value="approved" class="btn btn-success btn-sm">Approve</button>
                                         <button type="submit" name="action" value="rejected" class="btn btn-danger btn-sm">Reject</button>
-                                        <button type="submit" name="action" value="pending" class="btn btn-warning btn-sm text-dark">Pending</button>
+                                        <button type="submit" name="action" value="under_review" class="btn btn-warning btn-sm text-dark">Pending</button>
                                         <a href="view_patent.php?id=<?php echo $patent['id']; ?>" class="btn btn-info btn-sm">View</a>
                                     </div>
                                 </form>
